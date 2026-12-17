@@ -59,6 +59,7 @@ main{padding:8px 4vw 20px;display:grid;grid-template-columns:repeat(2,1fr);gap:1
 .row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
 .row small{color:var(--muted)}
 .qty{white-space:nowrap}
+.gnote{padding-top:2px}
 .hint{color:var(--mint)!important}
 .qty button:disabled{opacity:.35;cursor:not-allowed}
 .qty button{background:var(--line);width:28px;height:28px;border-radius:50%}
@@ -182,7 +183,8 @@ const promoShort = (p,q) => Object.entries(best(p,q).used).map(([k,c])=>{const [
 const nextPromo = (p,q) => { const cur = q>0 ? best(p,q).total/q : now(p);
   return promoList(p).find(([n,pr])=>n>q && n<=p.stock && pr/n<cur); };
 const promoChip = p => { const L=promoList(p); if(!L.length) return ""; const [n,c]=L[0];
-  return `<span class="promo">${L.length>1?`${n} x ${money(c)} y más`:`Llevando ${n}: ${money(c)}`}</span>`; };
+  const txt = p.promo_group ? `Surtido ${n} x ${money(c)}${L.length>1?"+":""}` : (L.length>1 ? `${n} x ${money(c)} y más` : `Llevando ${n}: ${money(c)}`);
+  return `<span class="promo">${txt}</span>`; };
 
 let products=[], cart={}, cat="", sub="", useCash=false;
 try{cart=JSON.parse(sessionStorage.getItem("cart")||"{}")}catch(e){}
@@ -229,15 +231,28 @@ function render(){
   }).join(""):'<p class="msg">No encontramos productos con esos filtros.</p>';
 }
 
+const gkey = p => p.promo_group ? "g:"+p.promo_group : "p:"+p.id;
+const gstock = p => products.filter(x=>gkey(x)===gkey(p)).reduce((a,x)=>a+x.stock,0);
+function cartGroups(){
+  const m={};
+  Object.keys(cart).forEach(id=>{const p=products.find(x=>x.id==id); if(!p)return; const q=cart[id], k=gkey(p);
+    const g=(m[k]??={items:[],q:0,full:0,cashAll:0,hasCash:false});
+    g.items.push({p,q}); g.q+=q; g.full+=p.price*q; g.cashAll+=q*(p.cash_price>0?+p.cash_price:now(p)); if(p.cash_price>0)g.hasCash=true;});
+  return Object.values(m).map(g=>{ g.p0=g.items[0].p; const b=best(g.p0,g.q); g.total=b.total; g.cash=g.hasCash?Math.min(b.total,g.cashAll):b.total; return g; });
+}
+const noteHtml = g => { const ps=promoShort(g.p0,g.q), nx=nextPromo({...g.p0,stock:gstock(g.p0)},g.q), mix=!!g.p0.promo_group;
+  return (ps?`<br><small>Promo ${ps} aplicada${mix?" al surtido":""}</small>`:"")+
+         (nx?`<br><small class="hint">Sumá ${nx[0]-g.q} más${mix?" (podés mezclar modelos)":""} y llevás la promo ${nx[0]}x${money(nx[1])}</small>`:""); };
+const rowHtml = (p,q,extra) => `<div class="row"><div>${esc(p.name)}<br><small>${p.sale_price?`<s>${money(p.price)}</s> `:""}${money(now(p))} c/u</small>${extra}${q>=p.stock?`<br><small class="hint">Máximo disponible</small>`:""}</div>
+      <div class="qty"><button data-m="${p.id}" aria-label="Quitar uno">−</button> ${q} <button data-p="${p.id}" aria-label="Agregar uno" ${q>=p.stock?"disabled":""}>+</button></div></div>`;
 function renderCart(){
-  const ids=Object.keys(cart).filter(id=>products&&products.find(p=>p.id==id));
-  let full=0,fin=0,cash=0,n=0;
-  $("#items").innerHTML=ids.length?ids.map(id=>{
-    const p=products.find(p=>p.id==id),q=cart[id];
-    full+=p.price*q;fin+=line(p,q);cash+=cashLine(p,q);n+=q;
-    return `<div class="row"><div>${esc(p.name)}<br><small>${p.sale_price?`<s>${money(p.price)}</s> `:""}${money(now(p))} c/u${promoShort(p,q)?` · Promo ${promoShort(p,q)} aplicada`:""}</small>${nextPromo(p,q)?`<br><small class="hint">Sumá ${nextPromo(p,q)[0]-q} más y llevás la promo ${nextPromo(p,q)[0]}x${money(nextPromo(p,q)[1])}</small>`:""}${q>=p.stock?`<br><small class="hint">Máximo disponible</small>`:""}</div>
-      <div class="qty"><button data-m="${id}" aria-label="Quitar uno">−</button> ${q} <button data-p="${id}" aria-label="Agregar uno" ${q>=p.stock?"disabled":""}>+</button></div></div>`;
-  }).join(""):'<p class="msg">Tu carrito está vacío.</p>';
+  const gs = products ? cartGroups() : [];
+  let full=0,fin=0,cash=0,n=0, html="";
+  gs.forEach(g=>{ full+=g.full; fin+=g.total; cash+=g.cash; n+=g.q;
+    if(g.p0.promo_group){ html+=g.items.map(i=>rowHtml(i.p,i.q,"")).join(""); const nt=noteHtml(g).replace(/^<br>/,""); if(nt) html+=`<div class="row gnote"><div>${nt}</div></div>`; }
+    else html+=rowHtml(g.items[0].p,g.items[0].q,noteHtml(g));
+  });
+  $("#items").innerHTML=html||'<p class="msg">Tu carrito está vacío.</p>';
   $("#tFull").textContent=Math.round(full).toLocaleString("es-AR");
   const canCash=cash<fin; if(!canCash)useCash=false;
   const shown=useCash?cash:fin;
@@ -279,11 +294,13 @@ $("#askWa").href="https://wa.me/"+WHATSAPP+"?text="+encodeURIComponent("¡Hola! 
 $("#q").oninput=render;
 $("#sort").onchange=render;
 $("#buy").onclick=()=>{
-  const ids=Object.keys(cart).filter(id=>products.find(p=>p.id==id));
-  if(!ids.length)return;
+  const gs=cartGroups(); if(!gs.length)return;
   let full=0,fin=0,cash=0,t="¡Hola! Quiero hacer este pedido:\n\n";
-  ids.forEach(id=>{const p=products.find(p=>p.id==id),q=cart[id];full+=p.price*q;fin+=line(p,q);cash+=cashLine(p,q);
-    t+=`• ${q} x ${p.name} — ${money(line(p,q))}${promoShort(p,q)?` (promo ${promoShort(p,q)})`:p.sale_price?" (oferta)":""}\n`});
+  gs.forEach(g=>{ full+=g.full; fin+=g.total; cash+=g.cash;
+    const ps=promoShort(g.p0,g.q), tag=ps?` (promo ${ps})`:(g.p0.sale_price?" (oferta)":"");
+    if(g.p0.promo_group){ g.items.forEach(i=>{t+=`• ${i.q} x ${i.p.name}\n`}); t+=`   Subtotal surtido (${g.q} u.): ${money(g.total)}${ps?` (promo ${ps})`:""}\n`; }
+    else t+=`• ${g.q} x ${g.p0.name} — ${money(g.total)}${tag}\n`;
+  });
   t+=`\nTotal sin descuento: ${money(full)}\nTotal con descuento: ${money(fin)}${useCash&&cash<fin?`\nTotal pagando en efectivo: ${money(cash)}`:""}\n\nQuiero coordinar: retiro / punto de encuentro / envío.`;
   window.open("https://wa.me/"+WHATSAPP+"?text="+encodeURIComponent(t),"_blank");
 };
