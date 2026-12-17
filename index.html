@@ -233,12 +233,15 @@ function render(){
 
 const gkey = p => p.promo_group ? "g:"+p.promo_group : "p:"+p.id;
 const gstock = p => products.filter(x=>gkey(x)===gkey(p)).reduce((a,x)=>a+x.stock,0);
+const mergedPromos = p => { if(!p.promo_group) return p; const by={};
+  products.filter(x=>gkey(x)===gkey(p)).forEach(x=>promoList(x).forEach(([n,c])=>{ if(!(n in by)||c<by[n]) by[n]=c; }));
+  return {...p, promos:Object.entries(by).map(([n,c])=>n+":"+c).join(","), promo_qty:null, promo_price:null}; };
 function cartGroups(){
   const m={};
   Object.keys(cart).forEach(id=>{const p=products.find(x=>x.id==id); if(!p)return; const q=cart[id], k=gkey(p);
     const g=(m[k]??={items:[],q:0,full:0,cashAll:0,hasCash:false});
     g.items.push({p,q}); g.q+=q; g.full+=p.price*q; g.cashAll+=q*(p.cash_price>0?+p.cash_price:now(p)); if(p.cash_price>0)g.hasCash=true;});
-  return Object.values(m).map(g=>{ g.p0=g.items[0].p; const b=best(g.p0,g.q); g.total=b.total; g.cash=g.hasCash?Math.min(b.total,g.cashAll):b.total; return g; });
+  return Object.values(m).map(g=>{ g.p0=mergedPromos(g.items[0].p); const b=best(g.p0,g.q); g.total=b.total; g.cash=g.hasCash?Math.min(b.total,g.cashAll):b.total; return g; });
 }
 const noteHtml = g => { const ps=promoShort(g.p0,g.q), nx=nextPromo({...g.p0,stock:gstock(g.p0)},g.q), mix=!!g.p0.promo_group;
   return (ps?`<br><small>Promo ${ps} aplicada${mix?" al surtido":""}</small>`:"")+
